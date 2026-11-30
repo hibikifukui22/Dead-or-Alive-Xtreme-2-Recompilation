@@ -48,7 +48,7 @@ namespace {
 
 using namespace Gdiplus;
 
-constexpr const wchar_t* kVersion = L"v1.2.2";
+constexpr const wchar_t* kVersion = L"v1.2.3";
 constexpr const wchar_t* kGameFolder = L"extracted game files here";
 constexpr float kDesignW = 1600.0f;  // design space (window opens at this client size)
 constexpr float kDesignH = 900.0f;
@@ -120,6 +120,7 @@ struct Settings {
   bool shadows = true;  // dynamic character shadows (shadow map pass)
   bool fps_overlay = false;
   bool diagnostics = false;
+  bool check_updates = true;  // ask GitHub for a newer release when the launcher opens
   bool keep_song = false;
   bool hires_photos = true;  // full-resolution PNG copy of each in-game photo
   bool photo_fxaa = false;         // FXAA pass on the saved PNG
@@ -293,6 +294,7 @@ Settings LoadSettings() {
   settings.shadows = ReadBool(values, "shadows", settings.shadows);
   settings.fps_overlay = ReadBool(values, "fps_overlay", settings.fps_overlay);
   settings.diagnostics = ReadBool(values, "diagnostics", settings.diagnostics);
+  settings.check_updates = ReadBool(values, "check_updates", settings.check_updates);
   settings.keep_song = ReadBool(values, "keep_song", settings.keep_song);
   settings.hires_photos = ReadBool(values, "hires_photos", settings.hires_photos);
   settings.photo_fxaa = ReadBool(values, "photo_fxaa", settings.photo_fxaa);
@@ -342,6 +344,7 @@ void SaveSettings() {
          << "shadows=" << (s.shadows ? "true" : "false") << '\n'
          << "fps_overlay=" << (s.fps_overlay ? "true" : "false") << '\n'
          << "diagnostics=" << (s.diagnostics ? "true" : "false") << '\n'
+         << "check_updates=" << (s.check_updates ? "true" : "false") << '\n'
          << "keep_song=" << (s.keep_song ? "true" : "false") << '\n'
          << "hires_photos=" << (s.hires_photos ? "true" : "false") << '\n'
          << "photo_fxaa=" << (s.photo_fxaa ? "true" : "false") << '\n'
@@ -710,8 +713,10 @@ void OpenLogsFolder() {
 
 // ------------------------------------------------------------------ update
 //
-// The UPDATE page is the only part of DOAX2 Recomp that goes online, and only
-// while it is open: it asks GitHub for the latest release. INSTALL UPDATE
+// The launcher is the only part of DOAX2 Recomp that goes online: when it
+// opens (Settings: Check for Updates at Startup, on by default) and when the
+// UPDATE page is opened, it asks GitHub for the latest release; the main
+// screen shows a notice only when a newer one exists. INSTALL UPDATE
 // downloads the release's player zip, checks it against SHA256SUMS.txt,
 // extracts it with Windows' own tar.exe and copies the program files over
 // this folder. userdata, config and the game files are never touched. The
@@ -1574,12 +1579,21 @@ void PaintMain(Graphics& g) {
   DrawButton(g, RectF(1070, 732, 470, 34), L"PHOTO SETTINGS", 22, [] { g_page = Page::kPhotos; });
   DrawButton(g, RectF(1070, 772, 470, 34), L"GRAPHICS SETTINGS", 22, [] { g_page = Page::kGraphics; });
   DrawButton(g, RectF(1070, 812, 470, 34), L"INPUT", 22, [] { g_page = Page::kInput; });
-  DrawButton(g, RectF(1070, 852, 470, 34), L"UPDATE", 22, [] {
+  // Opens the Update page; checks again unless a newer release is already known
+  // (found by the startup check) or an update is running or installed.
+  const auto open_update = [] {
     g_page = Page::kUpdate;
-    // Opening the page is what starts the check (the only time the launcher goes online).
     const UpdateProgress u = UpdateSnapshot();
-    if (!u.busy && !u.installed) StartUpdateThread(CheckForUpdate);
-  });
+    if (!u.busy && !u.installed && !u.available) StartUpdateThread(CheckForUpdate);
+  };
+  DrawButton(g, RectF(1070, 852, 470, 34), L"UPDATE", 22, open_update);
+  // Top right, under the version: shown only when a newer release was found.
+  const UpdateProgress u = UpdateSnapshot();
+  if (u.available && !u.installed && !u.latest.empty()) {
+    DrawText(g, L"Update available: " + u.latest, RectF(600, 58, 620, 88), 48, true, kWhite,
+             StringAlignmentFar);
+    DrawButton(g, RectF(1240, 58, 300, 88), L"UPDATE", 44, open_update, ButtonStyle::kAccent);
+  }
 }
 
 // One box on the Input page: click, then press a key (keyboard tab) or a
@@ -1851,6 +1865,11 @@ void PaintSettings(Graphics& g) {
        L"It lowers performance, so leave it off for normal play and turn it on only when you are "
        L"reporting a problem or are asked for logs.",
        [&s](Graphics& g, const RectF& r) { DrawToggle(g, ToggleRect(r), &s.diagnostics); }},
+      {L"Check for Updates at Startup",
+       L"When the launcher opens, asks GitHub whether a newer version is out and shows a notice on "
+       L"the main screen if there is one. Nothing is downloaded until you press INSTALL UPDATE.\n\n"
+       L"Turn it off to keep the launcher offline until you open the Update page yourself.",
+       [&s](Graphics& g, const RectF& r) { DrawToggle(g, ToggleRect(r), &s.check_updates); }},
       {L"Log Files",
        L"Opens the folder with the game's log files.\n\n"
        L"When reporting a problem, attach the newest doax2_<number>.log (and doax2_<number>.1.log if there "
@@ -2274,7 +2293,7 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
       return 0;
     case kUpdateChanged:
       if (!UpdateSnapshot().busy) KillTimer(window, kUpdateTimer);
-      if (g_page == Page::kUpdate) InvalidateRect(window, nullptr, FALSE);
+      if (g_page == Page::kUpdate || g_page == Page::kMain) InvalidateRect(window, nullptr, FALSE);
       return 0;
     case WM_CLOSE:
       if (UpdateSnapshot().busy) {
@@ -2393,6 +2412,9 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
   SetTimer(window, kStatusTimer, 1000, nullptr);
   ShowWindow(window, show);
   UpdateWindow(window);
+  // Startup update check (Settings: Check for Updates at Startup). The main
+  // screen shows a notice only when a newer release was found.
+  if (g_settings.check_updates) StartUpdateThread(CheckForUpdate);
   MSG message;
   while (GetMessageW(&message, nullptr, 0, 0) > 0) {
     TranslateMessage(&message);

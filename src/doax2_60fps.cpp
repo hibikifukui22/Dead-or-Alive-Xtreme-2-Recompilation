@@ -115,6 +115,13 @@ REXCVAR_DEFINE_BOOL(doax2_native60_intro_autocapture, false, "DOAX2",
                     "Diagnostics: press F10 (xenos60 frame burst) automatically at fixed Niki Marina intro "
                     "times (race-state frames 330 and 520) so 60 and 30 runs capture the same moments")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_DOUBLE(doax2_volley_serve_press_delay, 1.5, "DOAX2",
+                      "Volleyball, 60 FPS: serve-timer units (30 Hz frames) the player's serve "
+                      "press reaches the grading later, as at 30 FPS; 0 = original timing");
+REXCVAR_DEFINE_INT32(doax2_volley_spike_power_leniency, 1, "DOAX2",
+                     "Volleyball, 60 FPS: power levels to add to a spike the player starts with A, "
+                     "up to power 3 (the strong spike; power 4 is a steep smash that hits the net "
+                     "from close range); 0 = original timing");
 REXCVAR_DEFINE_INT32(doax2_native60_intro_bisect, 0, "DOAX2",
                      "Diagnostics: Niki Marina intro bisect - run one group of race-loop functions only on "
                      "alternate updates during the intro (1 jet update, 2 rider, 3 girl placement, "
@@ -5848,7 +5855,6 @@ DOAX2_NATIVE60_POS_PROBE(sub_8267EE00)
 DOAX2_NATIVE60_POS_PROBE(sub_8267F3E8)
 DOAX2_NATIVE60_POS_PROBE(sub_8267F968)
 DOAX2_NATIVE60_POS_PROBE(sub_8267FE18)
-DOAX2_NATIVE60_POS_PROBE(sub_82680768)
 DOAX2_NATIVE60_POS_PROBE(sub_82680918)
 DOAX2_NATIVE60_POS_PROBE(sub_82680D88)
 DOAX2_NATIVE60_POS_PROBE(sub_82680FB0)
@@ -8343,7 +8349,26 @@ REX_EXTERN(__imp__sub_82689370);
 REX_HOOK_RAW(sub_82689370) {
   const bool active = native60_results.Begin(base);
   const uint32_t step_before = REX_LOAD_U32(0x8395059C);
-  const uint32_t countdown_before = REX_LOAD_U32(0x8341F984);
+  uint32_t countdown_before = REX_LOAD_U32(0x8341F984);
+  // Match-end outro (results step 0: win poses after the last point) ends when
+  // the countdown reaches zero; at 60 Hz it felt cut short (issue #22), so hold
+  // it at 1 for 2 s more once per match. A skip press (82689CA8) still ends it.
+  static int32_t outro_extra = -1;  // -1: not started for this outro
+  if (step_before != 0) {
+    outro_extra = -1;
+  } else if (active && (countdown_before <= 1 || outro_extra > 0)) {
+    if (outro_extra < 0) {
+      outro_extra = 120;
+      REXLOG_INFO("DOAX2 native60 volleyball outro extended by 2 s: frames={} engine_frame={}",
+                  int32_t(REX_LOAD_U32(0x839525BC)), Doax2EngineFrameCount());
+    }
+    if (outro_extra > 0) {
+      --outro_extra;
+      REX_STORE_U32(0x8341F984, 2);
+      native60_results.before[0] = 2;
+      countdown_before = 2;
+    }
+  }
   __imp__sub_82689370(ctx, base);
   if (active) native60_results.End(base);
   if (REXCVAR_GET(doax2_native60_counter_scan) &&
@@ -8367,7 +8392,8 @@ void ReportNative60Queue(uint8_t* base, const char* fn,
     if (now == before[p] || now == 0xFFFF || ++lines > 6000) continue;
     REXLOG_INFO("DOAX2 native60 queue: fn={} player={} queued={} "
                 "current={} frame={} ball_t={} planned_T={} ball_state={} "
-                "state_frames={} motion_frames={} set_timer={} step={}",
+                "state_frames={} motion_frames={} set_timer={} step={} "
+                "ai_delay10={} ai_delay12={} ai_blend14={} engine_frame={}",
                 fn, p, now, REX_LOAD_U16(state + 64),
                 Native60LoadFloat(base, state + 96),
                 Native60LoadFloat(base, kNative60Ball + 7364),
@@ -8376,7 +8402,9 @@ void ReportNative60Queue(uint8_t* base, const char* fn,
                 int32_t(REX_LOAD_U32(0x83947DB0 + 12 + 12 * p)),
                 REX_LOAD_U16(0x83947DB0 + 18 + 12 * p),
                 Native60LoadFloat(base, 0x8394E7FC),
-                Native60LoadFloat(base, kNative60GameStep));
+                Native60LoadFloat(base, kNative60GameStep),
+                REX_LOAD_U16(0x839525C8 + p * 92 + 10), REX_LOAD_U16(0x839525C8 + p * 92 + 12),
+                REX_LOAD_U16(0x839525C8 + p * 92 + 14), Doax2EngineFrameCount());
   }
 }
 #define DOAX2_NATIVE60_QUEUE_PROBE(name)                                  \
@@ -8393,7 +8421,94 @@ void ReportNative60Queue(uint8_t* base, const char* fn,
 DOAX2_NATIVE60_QUEUE_PROBE(sub_82678990)
 DOAX2_NATIVE60_QUEUE_PROBE(sub_82679128)
 DOAX2_NATIVE60_QUEUE_PROBE(sub_8267FA40)
-DOAX2_NATIVE60_QUEUE_PROBE(sub_8268B890)
+// Serve quality: 8268B890 advances the serve timer 8394E7F0 +12 by the game
+// step from the toss and, once the press flag +16 is set, stores the quality
+// +11 (thresholds passed, 0-4) that 82682610 turns into the serve's flight
+// time (30 Hz log 008: 19 for every press; 60 Hz: 23). Diagnostics: log the
+// serve block whenever the timer starts, the flag or the quality changes.
+REX_EXTERN(__imp__sub_8268B890);
+REX_HOOK_RAW(sub_8268B890) {
+  const bool probe = REXCVAR_GET(doax2_native60_counter_scan);
+  std::array<uint16_t, 4> before{};
+  if (probe)
+    for (uint32_t p = 0; p < 4; ++p) before[p] = REX_LOAD_U16(0x833B8520 + p * 152 + 66);
+  constexpr uint32_t kServe = 0x8394E7F0;
+  const float timer_before = Native60LoadFloat(base, kServe + 12);
+  const uint8_t flag_before = REX_LOAD_U8(kServe + 16), quality_before = REX_LOAD_U8(kServe + 11);
+  const uint8_t done_before = REX_LOAD_U8(kServe + 17);
+  const uint32_t server = ctx.r3.u32 & 0xFF;
+  // Serve press delay (60 Hz, default 1.5: user, log 018 - 3 was a notch too
+  // lenient; presses ~1.5 early landed on grade 3, which clears). The player's press reaches the serve block
+  // (flag +16, set by the serve plan) ~3 timer units earlier than at 30 Hz
+  // (logs 013/014: timer 29.5-31.75 -> grades 1-3). At 30 Hz the same presses
+  // arrived after the automatic grade (timer >= row +10, ~33.25), which sets
+  // the flag itself and grades 4, the perfect serve (log 012). Hide the
+  // player's flag from the grading until the timer has run the delay past the
+  // press; the game then grades either the delayed press or its own automatic
+  // serve, with its own animation timing (log 016: advancing the timer
+  // instead sped the serve swing up and one missed). CPU serves untouched.
+  static float press_seen_timer = -1.0f;
+  if (!flag_before || done_before || timer_before <= 0.0f) press_seen_timer = -1.0f;
+  const float press_delay = float(std::clamp(
+      double(REXCVAR_GET(doax2_volley_serve_press_delay)), 0.0, 8.0));
+  bool hidden = false;
+  if (server == 0 && flag_before && !done_before && timer_before > 0.0f && press_delay > 0.0f &&
+      float(REXCVAR_GET(doax2_native60_tick_scale)) == 0.5f) {
+    if (press_seen_timer < 0.0f) press_seen_timer = timer_before;
+    if (timer_before < press_seen_timer + press_delay) {
+      REX_STORE_U8(kServe + 16, 0);
+      hidden = true;
+    }
+  }
+  __imp__sub_8268B890(ctx, base);
+  if (hidden && !REX_LOAD_U8(kServe + 17)) REX_STORE_U8(kServe + 16, 1);
+  if (hidden && REX_LOAD_U8(kServe + 17)) {
+    static uint64_t auto_count = 0;
+    if (++auto_count <= 200)
+      REXLOG_INFO("DOAX2 volley serve press delayed into the automatic grade: press at timer {}, "
+                  "graded at {} -> quality {}", press_seen_timer, timer_before,
+                  REX_LOAD_U8(kServe + 11));
+  } else if (server == 0 && flag_before && !done_before && REX_LOAD_U8(kServe + 17) &&
+             press_seen_timer >= 0.0f) {
+    static uint64_t delayed_count = 0;
+    if (++delayed_count <= 200)
+      REXLOG_INFO("DOAX2 volley serve press delayed: press at timer {}, graded at {} -> quality {}",
+                  press_seen_timer, timer_before, REX_LOAD_U8(kServe + 11));
+  }
+  if (!probe) return;
+  ReportNative60Queue(base, "sub_8268B890", before);
+  const float timer = Native60LoadFloat(base, kServe + 12);
+  const uint8_t flag = REX_LOAD_U8(kServe + 16), quality = REX_LOAD_U8(kServe + 11);
+  if ((timer_before == 0.0f) == (timer == 0.0f) && flag == flag_before && quality == quality_before)
+    return;
+  static uint64_t lines = 0;
+  if (++lines <= 2000)
+    REXLOG_INFO("DOAX2 volley serve quality: type={} quality {}->{} press {}->{} done={} timer {}->{} "
+                "ball_t={} step={} engine_frame={}",
+                REX_LOAD_U8(kServe + 10), quality_before, quality, flag_before, flag,
+                REX_LOAD_U8(kServe + 17), timer_before, timer,
+                Native60LoadFloat(base, kNative60Ball + 7364),
+                Native60LoadFloat(base, kNative60GameStep), Doax2EngineFrameCount());
+}
+// Serve launch 82682610: flight time = u16 +2 of the 8268EB28(type +10,
+// quality +11, server) table entry (30 Hz log 010: 19 every serve, 60 Hz log
+// 011: 23). Diagnostics: log the serve block at each launch.
+REX_EXTERN(__imp__sub_82682610);
+REX_HOOK_RAW(sub_82682610) {
+  if (REXCVAR_GET(doax2_native60_counter_scan)) {
+    constexpr uint32_t kServe = 0x8394E7F0;
+    static uint64_t lines = 0;
+    if (++lines <= 500)
+      REXLOG_INFO("DOAX2 volley serve launch: type={} quality={} press={} done={} timer={} "
+                  "b8={} b9={} server={} ball_t={} step={} engine_frame={}",
+                  REX_LOAD_U8(kServe + 10), REX_LOAD_U8(kServe + 11), REX_LOAD_U8(kServe + 16),
+                  REX_LOAD_U8(kServe + 17), Native60LoadFloat(base, kServe + 12),
+                  REX_LOAD_U8(kServe + 8), REX_LOAD_U8(kServe + 9),
+                  REX_LOAD_U8(kNative60Ball + 7381), Native60LoadFloat(base, kNative60Ball + 7364),
+                  Native60LoadFloat(base, kNative60GameStep), Doax2EngineFrameCount());
+  }
+  __imp__sub_82682610(ctx, base);
+}
 DOAX2_NATIVE60_QUEUE_PROBE(sub_8268BEE8)
 DOAX2_NATIVE60_QUEUE_PROBE(sub_8268C198)
 DOAX2_NATIVE60_QUEUE_PROBE(sub_8268D258)
@@ -8401,7 +8516,6 @@ DOAX2_NATIVE60_QUEUE_PROBE(sub_8268D840)
 DOAX2_NATIVE60_QUEUE_PROBE(sub_8268D9D8)
 #undef DOAX2_NATIVE60_QUEUE_PROBE
 
-std::array<bool, 4> native60_ai_hold{};
 // Shared by the AI scheduler states 82679A30, 82679D28 and 826797F0, which
 // all tick the same record's countdowns; one cadence per player.
 struct Native60AiCountdowns {
@@ -8428,9 +8542,20 @@ void Native60AiCountdownsEnd(uint8_t* base, const Native60AiCountdowns& state,
     ticked |= REX_LOAD_U16(record + 10 + i * 2) == uint16_t(state.before[i] - 1) &&
               state.before[i] > 0;
   if (!ticked) return;
-  bool& hold = native60_ai_hold[state.player];
-  hold = !hold;
-  if (!hold) return;
+  // At most one decrement per two engine updates per player (the 30 Hz rate),
+  // however many of the states tick the record in an update: with a per-call
+  // toggle, two ticking calls in one update cancelled out and the human's
+  // serve-plan wait (826763E0 -> 826797F0) ran at the full 60 Hz rate, so
+  // the serve press flag came early and graded 1-2 instead of 30 Hz's 4.
+  static std::array<uint64_t, 4> allowed_update{};
+  static std::array<bool, 4> allowed_any{};
+  const uint64_t update = Doax2EngineFrameCount();
+  const bool allow = !allowed_any[state.player] || update >= allowed_update[state.player] + 2;
+  if (allow) {
+    allowed_any[state.player] = true;
+    allowed_update[state.player] = update;
+    return;
+  }
   uint32_t held = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     const uint32_t address = record + 10 + i * 2;
@@ -8471,6 +8596,98 @@ DOAX2_NATIVE60_AI_STATE(sub_826797F0, "826797F0")
 // reaches the character's delay from 8267EC18. At 60 Hz the swing came ~7-10
 // ball units early and CPU spikes missed (logs 172/173). With the base speed
 // scaled, hold the increment on alternate calls so it counts 30 Hz frames.
+// Human spike input 82680768(player): while the spike is in attack state
+// 1/2 (record 839525C8 + p*92 +56) and the spiker is airborne, an A press
+// (game bits 0x300) sets +57 and starts swing 546/558/560 at once. 8268CAB0
+// then takes the power +59 from the jump frames at that moment (1-5 frames:
+// 0, 6-8: 1, 9-11: 2, 12: 3; 13 = automatic swing at 5); higher power is a
+// stronger spike (launch speed 0.36 at 0 .. 0.62 at 3). 8268C320/8268D258
+// test power 3 and 82685C68 power 4 (A pressed after the automatic swing
+// started). Power 3 is the strong spike (user: strong hit, 1000 points), a
+// single 30 Hz frame. Power 4 is not the 2000 bonus: 82683184 turns it into a
+// steep smash (vy -0.4..-0.8) that hits the net when struck within ~0.6 of it
+// (log 007), and the one that cleared paid no bonus. Note presses that started
+// the swing so 8268CAB0 can apply doax2_volley_spike_power_leniency.
+std::array<bool, 4> native60_spike_pressed{};
+
+// Serve input 82680220(player): once the phase frames 839525B4 pass 2, the
+// stick (82680AB8 bits) picks the aim and an A press (0x300) writes the serve
+// entry to 838F7E78 + p*56 (+0 entry, +16 aim flags); after 300 frames the
+// game serves for the player. Diagnostics: log each serve update where the
+// entry changes or A goes down, to find what makes a serve strong.
+REX_EXTERN(__imp__sub_82680220);
+REX_HOOK_RAW(sub_82680220) {
+  const uint32_t player = ctx.r3.u32 & 0xFF;
+  if (!REXCVAR_GET(doax2_native60_counter_scan) || player >= 4) {
+    __imp__sub_82680220(ctx, base);
+    return;
+  }
+  const uint32_t serve = 0x838F7E78 + player * 56;
+  const uint32_t entry_before = REX_LOAD_U32(serve), aim_before = REX_LOAD_U32(serve + 16);
+  __imp__sub_82680220(ctx, base);
+  static bool last_a = false;
+  bool a_held = false;
+  if (player == 0)
+    if (rex::Runtime* runtime = rex::Runtime::instance())
+      if (auto* input = dynamic_cast<rex::input::InputSystem*>(runtime->input_system())) {
+        rex::input::X_INPUT_STATE pad{};
+        a_held = input->GetState(0, &pad) == 0 && (uint16_t(pad.gamepad.buttons) & 0x1000);
+      }
+  const bool a_edge = player == 0 && a_held && !last_a;
+  if (player == 0) last_a = a_held;
+  const uint32_t entry = REX_LOAD_U32(serve), aim = REX_LOAD_U32(serve + 16);
+  if (entry == entry_before && aim == aim_before && !a_edge) return;
+  const uint32_t state = 0x833B8520 + player * 152;
+  static uint64_t lines = 0;
+  if (++lines <= 3000)
+    REXLOG_INFO("DOAX2 volley serve input: player={} A_press={} entry {:08X}->{:08X} aim {:X}->{:X} "
+                "phase_frames={} motion={} queued={} ball_t={} ball_state={} action={} engine_frame={}",
+                player, a_edge ? 1 : 0, entry_before, entry, aim_before, aim,
+                int32_t(REX_LOAD_U32(0x839525B4)), REX_LOAD_U16(state + 64), REX_LOAD_U16(state + 66),
+                Native60LoadFloat(base, kNative60Ball + 7364), REX_LOAD_U8(kNative60Ball + 7378),
+                REX_LOAD_U8(kNative60Ball + 7377), Doax2EngineFrameCount());
+}
+REX_EXTERN(__imp__sub_82680768);
+REX_HOOK_RAW(sub_82680768) {
+  const uint32_t player = ctx.r3.u32 & 0xFF;
+  const uint8_t started_before = player < 4 ? REX_LOAD_U8(0x839525C8 + player * 92 + 57) : 1;
+  __imp__sub_82680768(ctx, base);
+  if (player < 4 && !started_before && REX_LOAD_U8(0x839525C8 + player * 92 + 57))
+    native60_spike_pressed[player] = true;
+}
+
+// Rally hit input 82680548(player): an A press (game bits 0x300) or the soft
+// group (0xC00, e.g. the 548 lob) picks the touch through 82680BE0 and writes
+// a request {0, type, 0, 0, bits, 0} at 83948BB0 + p*24. Diagnostics: log
+// each new request with the ball and the player's motion, to time rally
+// spikes against the attack approach (471 -> 47x..49x).
+REX_EXTERN(__imp__sub_82680548);
+REX_HOOK_RAW(sub_82680548) {
+  const uint32_t player = ctx.r3.u32 & 0xFF;
+  if (!REXCVAR_GET(doax2_native60_counter_scan) || player >= 4) {
+    __imp__sub_82680548(ctx, base);
+    return;
+  }
+  const uint32_t request = 0x83948BB0 + player * 24;
+  std::array<uint32_t, 6> before{};
+  for (uint32_t i = 0; i < 6; ++i) before[i] = REX_LOAD_U32(request + i * 4);
+  __imp__sub_82680548(ctx, base);
+  bool changed = false;
+  for (uint32_t i = 0; i < 6; ++i) changed |= REX_LOAD_U32(request + i * 4) != before[i];
+  if (!changed) return;
+  const uint32_t state = 0x833B8520 + player * 152;
+  static uint64_t lines = 0;
+  if (++lines <= 3000)
+    REXLOG_INFO("DOAX2 volley rally press: player={} type={} bits={:X} touch={} motion={} queued={} "
+                "approach={} ball_t={} planned_T={} ball_state={} action={} engine_frame={}",
+                player, REX_LOAD_U32(request + 4), REX_LOAD_U32(request + 16),
+                REX_LOAD_U8(0x839528FC + (player & 1) * 16 + 1), REX_LOAD_U16(state + 64),
+                REX_LOAD_U16(state + 66), REX_LOAD_U8(state + 74),
+                Native60LoadFloat(base, kNative60Ball + 7364),
+                Native60LoadFloat(base, kNative60Ball + 7388), REX_LOAD_U8(kNative60Ball + 7378),
+                REX_LOAD_U8(kNative60Ball + 7377), Doax2EngineFrameCount());
+}
+
 REX_EXTERN(__imp__sub_8268CAB0);
 REX_HOOK_RAW(sub_8268CAB0) {
   constexpr uint32_t kJumpFrames = 0x83950595;
@@ -8483,16 +8700,97 @@ REX_HOOK_RAW(sub_8268CAB0) {
   if (probe)
     for (uint32_t p = 0; p < 4; ++p)
       before[p] = REX_LOAD_U16(0x833B8520 + p * 152 + 66);
+  const uint32_t player = ctx.r3.u32 & 0xFF;
+  const uint32_t record = 0x839525C8 + player * 92;  // attack state record
+  const uint8_t attack_state_before = player < 4 ? REX_LOAD_U8(record + 56) : 0;
   __imp__sub_8268CAB0(ctx, base);
+  bool held_increment = false;
   if (scaled) {
     static bool hold = false;
     const uint8_t jump_after = REX_LOAD_U8(kJumpFrames);
     if (jump_after == uint8_t(jump_before + 1)) {
       hold = !hold;
-      if (hold) REX_STORE_U8(kJumpFrames, jump_before);
+      if (hold) {
+        REX_STORE_U8(kJumpFrames, jump_before);
+        held_increment = true;
+      }
     }
   }
   if (probe) ReportNative60Queue(base, "sub_8268CAB0", before);
+  // Spike leniency: the swing the player started with A has just moved to
+  // state 3 with its power from the jump frames; improve it by the cvar.
+  if (player < 4 && native60_spike_pressed[player] &&
+      REX_LOAD_U8(record + 56) != attack_state_before) {
+    native60_spike_pressed[player] = false;
+    const int32_t leniency = std::clamp(REXCVAR_GET(doax2_volley_spike_power_leniency), 0, 4);
+    const uint8_t power = REX_LOAD_U8(record + 59);
+    if (scaled && attack_state_before == 2 && REX_LOAD_U8(record + 56) == 3 && leniency > 0 &&
+        power < 3) {
+      const uint8_t eased = uint8_t(std::min(3, int32_t(power) + leniency));
+      REX_STORE_U8(record + 59, eased);
+      static uint64_t eased_count = 0;
+      if (++eased_count <= 200)
+        REXLOG_INFO("DOAX2 volley spike power eased: player={} power {} -> {} jump_frames={}",
+                    player, power, eased, REX_LOAD_U8(kJumpFrames));
+    }
+  }
+  // Smash diagnostics (diagnostic logging): every update a player's attack
+  // state machine (record +56) is active, log its timer (+36) against the
+  // window limits (+40/+44/+48), swing started (+57), power (+59), the jump
+  // counter, approach step (+74), motion, and whether A is held on pad 1.
+  if (probe && player < 4) {
+    const uint8_t attack_state = REX_LOAD_U8(record + 56);
+    if (attack_state != 0 || attack_state_before != 0) {
+      bool a_held = false;
+      if (rex::Runtime* runtime = rex::Runtime::instance())
+        if (auto* input = dynamic_cast<rex::input::InputSystem*>(runtime->input_system())) {
+          rex::input::X_INPUT_STATE pad{};
+          a_held = input->GetState(0, &pad) == 0 && (uint16_t(pad.gamepad.buttons) & 0x1000);
+        }
+      const uint32_t state = 0x833B8520 + player * 152;
+      static uint64_t lines = 0;
+      if (++lines <= 30000)
+        REXLOG_INFO("DOAX2 volley smash: player={} state={}->{} timer={:.3f} limits=({:.3f},{:.3f},{:.3f}) "
+                    "started={} power={} jump_frames={}->{}{} approach={} motion={} A={} ball_t={} "
+                    "engine_frame={}",
+                    player, attack_state_before, attack_state, Native60LoadFloat(base, record + 36),
+                    Native60LoadFloat(base, record + 40), Native60LoadFloat(base, record + 44),
+                    Native60LoadFloat(base, record + 48), REX_LOAD_U8(record + 57),
+                    REX_LOAD_U8(record + 59), jump_before, REX_LOAD_U8(kJumpFrames),
+                    held_increment ? " (held)" : "", REX_LOAD_U8(state + 74),
+                    REX_LOAD_U16(state + 64), a_held ? 1 : 0,
+                    Native60LoadFloat(base, kNative60Ball + 7364), Doax2EngineFrameCount());
+    }
+  }
+  // Every A press on pad 1 (once per update, on player 0's call), whatever the
+  // state, so presses that start nothing show up too.
+  if (probe && player == 0) {
+    static bool last_a = false;
+    bool a_held = false;
+    if (rex::Runtime* runtime = rex::Runtime::instance())
+      if (auto* input = dynamic_cast<rex::input::InputSystem*>(runtime->input_system())) {
+        rex::input::X_INPUT_STATE pad{};
+        a_held = input->GetState(0, &pad) == 0 && (uint16_t(pad.gamepad.buttons) & 0x1000);
+      }
+    if (a_held && !last_a) {
+      static uint64_t presses = 0;
+      if (++presses <= 3000) {
+        std::string states;
+        for (uint32_t p = 0; p < 4; ++p) {
+          const uint32_t s = 0x833B8520 + p * 152;
+          states += fmt::format(" p{}:attack={} motion={} queued={} approach={}", p,
+                                REX_LOAD_U8(0x839525C8 + p * 92 + 56), REX_LOAD_U16(s + 64),
+                                REX_LOAD_U16(s + 66), REX_LOAD_U8(s + 74));
+        }
+        REXLOG_INFO("DOAX2 volley A press: n={} ball_t={} planned_T={} ball_state={} action={}{} "
+                    "engine_frame={}",
+                    presses, Native60LoadFloat(base, kNative60Ball + 7364),
+                    Native60LoadFloat(base, kNative60Ball + 7388), REX_LOAD_U8(kNative60Ball + 7378),
+                    REX_LOAD_U8(kNative60Ball + 7377), states, Doax2EngineFrameCount());
+      }
+    }
+    last_a = a_held;
+  }
 }
 
 // Volleyball AI action scheduler 82679A30(player): the AI record at
@@ -8727,16 +9025,44 @@ REX_HOOK_RAW(sub_82682590) {
   const uint32_t state = 0x833B8520 + player * 152;
   const uint8_t pending = REX_LOAD_U8(kNative60Ball + 7376);
   static uint64_t commits = 0;
+  const float flight_before = Native60LoadFloat(base, kNative60Ball + 7388);
+  const float ball_t_before = Native60LoadFloat(base, kNative60Ball + 7364);
   if (++commits <= 2000)
     REXLOG_INFO("DOAX2 native60 ball commit: n={} player={} action={} "
                 "pending_before={} motion={} queued={} arg={} ball_t={} "
-                "caller={:08X} step={} engine_frame={}",
+                "caller={:08X} step={} plan88={} flight_before={} engine_frame={}",
                 commits, player, action, pending,
                 REX_LOAD_U16(state + 64), REX_LOAD_U16(state + 66), ctx.f1.f64,
-                Native60LoadFloat(base, kNative60Ball + 7364),
-                uint32_t(ctx.lr), Native60LoadFloat(base, kNative60GameStep),
+                ball_t_before, uint32_t(ctx.lr), Native60LoadFloat(base, kNative60GameStep),
+                player < 4 ? Native60LoadFloat(base, state + 88) : 0.0f, flight_before,
                 Doax2EngineFrameCount());
   __imp__sub_82682590(ctx, base);
+  // Squeezed set (issue seen at 60 Hz: a set planned at 4.6 frames instead of
+  // ~24 because the setter met the pass late and the spiker's approach was
+  // already under way; ball shot off). The commit copies the hitter's +88 into
+  // the ball's planned flight 7388. When a hit plans a very short flight, dump
+  // every player's motion, queue, approach and AI countdowns.
+  const float flight = Native60LoadFloat(base, kNative60Ball + 7388);
+  if (REXCVAR_GET(doax2_native60_counter_scan) && player < 4 && (action == 3 || action == 4) &&
+      flight >= 1.0f && flight < 15.0f) {
+    std::string players;
+    for (uint32_t p = 0; p < 4; ++p) {
+      const uint32_t s = 0x833B8520 + p * 152, ai = 0x839525C8 + p * 92;
+      players += fmt::format(" p{}:motion={} queued={} frame={} approach={} plan88={} "
+                             "delay10={} delay12={} blend14={} attack={}",
+                             p, REX_LOAD_U16(s + 64), REX_LOAD_U16(s + 66),
+                             Native60LoadFloat(base, s + 96), REX_LOAD_U8(s + 74),
+                             Native60LoadFloat(base, s + 88), REX_LOAD_U16(ai + 10),
+                             REX_LOAD_U16(ai + 12), REX_LOAD_U16(ai + 14), REX_LOAD_U8(ai + 56));
+    }
+    static uint64_t squeezed = 0;
+    if (++squeezed <= 100)
+      REXLOG_INFO("DOAX2 volley squeezed set: hitter={} action={} flight={} previous_flight={} "
+                  "ball_t_at_hit={} ratio={:.3f} step={}{} engine_frame={}",
+                  player, action, flight, flight_before, ball_t_before,
+                  flight_before > 0 ? ball_t_before / flight_before : 0.0f,
+                  Native60LoadFloat(base, kNative60GameStep), players, Doax2EngineFrameCount());
+  }
 }
 
 REX_EXTERN(__imp__sub_82684B08);

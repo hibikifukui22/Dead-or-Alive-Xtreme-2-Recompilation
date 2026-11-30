@@ -1,6 +1,41 @@
 # Changelog
 
-## 1.2.2
+## 1.2.3
+
+### Launcher
+
+- **Automatic update check.** When the launcher opens, it contacts a server
+  (GitHub) to see whether a newer version is out. Only if there is one, the
+  main screen shows **Update available** with an **UPDATE** button that goes
+  straight to the Update page. Nothing is shown when you are up to date or
+  offline, and nothing is downloaded until you press **INSTALL UPDATE**.
+  Turn it off with **Check for Updates at Startup** in Settings.
+
+### Volleyball (60 FPS)
+
+I personally playtested the Volleyball minigame extensively. That is why it
+worked very well in the initial release. After reading feedback, I have
+chosen to make some changes to have smoother gameplay during this minigame.
+Read below:
+
+- **Serves now behave like at 30 FPS.** Pressing the button with the same
+  timing you use at 30 FPS now gives the same serve, including the perfect
+  serve and its bonus. At 60 FPS the press reached the game too early in the
+  toss, so it was graded as a weaker serve. Two causes were fixed: some of
+  the game's action timers were counted twice per frame at 60 FPS, so they
+  ran at double speed, and the serve press is now timed as it is at 30 FPS.
+- **Strong spikes are a little easier to land.** At 30 FPS the strong spike
+  needs a press within a single frame of the jump; at 60 FPS the window is
+  now slightly wider, so a well-timed press gives the strong spike more
+  reliably. A press after the automatic swing still gives the same result as
+  before.
+- **Character action timing matches 30 FPS more closely.** The fix for the
+  double-speed timers also applies to the CPU girls, whose approaches and
+  reactions now follow the original timing.
+- **The end-of-match celebration lasts 2 seconds longer** (issue #22), so it
+  is no longer cut off before the results screen.
+- Diagnostic Logging now records volleyball serve, spike and set timing, to
+  help with any future reports.
 
 - **Fixed the game closing after pressing Start at the title screen**
   (issue #18): when the "Please choose where you would like to save the

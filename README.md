@@ -29,7 +29,7 @@ runs natively, at 30 FPS or at a native 60 FPS with the original game speed.
 > Not affiliated with or endorsed by Koei Tecmo, Team NINJA or Microsoft.
 > All trademarks belong to their respective owners.
 
-Current version: **1.2.2** (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: **1.2.3** (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Supported game version
 
@@ -102,7 +102,13 @@ From v1.1.3 on, the launcher can update itself:
 Updating keeps your saves (`userdata`), your settings (`config`) and your
 game files (`extracted game files here`). If a file cannot be replaced, the
 update stops and your previous version is restored. Close the game before
-updating. The launcher only goes online while the Update page is open.
+updating.
+
+When the launcher opens, it also checks GitHub for a newer release and, only
+if there is one, shows **Update available** with an **Update** button on the
+main screen. Nothing is downloaded until you press **Install Update**. Turn
+**Check for Updates at Startup** off in Settings to keep the launcher offline
+until you open the Update page yourself.
 
 Versions before v1.1.3 have no Update page: download the new release zip
 and extract it over your existing folder (or copy your `userdata` and
@@ -137,11 +143,12 @@ The game does not use the internet or your local network. Since v1.1.2
 every network call is blocked, so the game never opens a network port and
 Windows Firewall has nothing to ask about.
 
-The only exception is the launcher's **Update** page (since v1.1.3). Only
-while you open it, it asks GitHub for the latest release, and **Install
-Update** downloads it, checks its SHA-256 checksum and replaces the program
-files. Your saves, settings and game files are kept. Nothing about you or
-your PC is sent.
+The only exception is the launcher's update check. It contacts a server
+(GitHub) to ask for the latest release when the launcher opens (unless
+**Check for Updates at Startup** is off in Settings) and when you open the
+**Update** page. **Install Update** downloads the release, checks its
+SHA-256 checksum and replaces the program files. Your saves, settings and
+game files are kept. Nothing about you or your PC is sent.
 
 Before v1.1.2, Windows could show a firewall prompt for `doax2.exe`. The
 original Xbox 360 game prepares a System Link port (UDP 1000) when it
