@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.2.4
+
+### Launcher: Save Editor
+
+- **New Save Editor.** Press **SAVE EDITOR** on the main screen to edit your
+  save without extra tools. It opens the save the recomp uses
+  automatically; **CHOOSE FILE...** opens another `ups.dat` (for example
+  from a backup or a save extracted from a console).
+- **Girls:** each girl's money and inventory. The inventory is split into
+  **Swimsuits**, **Accessories** and **Items**. Add, change or remove items,
+  and set whether an item is worn, a wrapped present (and who it is from),
+  its wrapping paper and its amount. Changing an item to another category
+  moves it to that category's tab.
+- **Collections:** set each item to Locked, Known or Unlocked per girl, a
+  whole girl at a time, or everything at once with **UNLOCK ALL** /
+  **LOCK ALL**.
+- **General:** profile name, the file being edited and the total play time.
+- **Nothing is written until you press SAVE.** **DISCARD** undoes all
+  changes, and leaving or closing the launcher with unsaved changes asks
+  first. Saving is blocked while the game is running.
+- **BACKUP SAVE...** copies all your saves, photos and achievements to a
+  folder you choose, as an extra copy next to the automatic backup the
+  launcher makes every time it opens.
+- **INFORMATION** opens a guide that explains every button.
+- **Fixes over the old 2012 save editor:**
+  - Money is limited to 9,999,999. Higher amounts can crash the game.
+  - The game only shows 48 inventory slots per girl. The old editor could put
+    items in hidden slots 49-51, where they never appear in game. This
+    editor only uses slots 1-48, and **REPAIR** moves items out of the
+    hidden slots of saves edited before.
+  - Items whose wrapping paper the old editor did not know (such as Kasumi's
+    starting accessory) no longer cause an error; every byte the editor does
+    not change is kept as it is.
+- The save format is documented in `docs/SAVE_FORMAT.md`.
+
+Credits: thanks to @mc711 for bringing up the save editor in
+[issue 20](https://github.com/hibikifukui22/Dead-or-Alive-Xtreme-2-Recompilation/issues/20), and to the
+[360haven forum](https://www.360haven.com/forums/showthread.php/12067-Dead-or-Alive-Xtreme-2-Save-Editor)
+for posting the original 2012 save editor, which this one is based on.
+
 ## 1.2.3
 
 ### Launcher

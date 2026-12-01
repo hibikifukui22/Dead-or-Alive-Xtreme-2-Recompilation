@@ -54,12 +54,27 @@ Title updates are not supported.
 3. Run `DOAX2 Recomp Launcher.exe`, choose 30 or 60 FPS and press **PLAY**.
    **Settings** and **Graphics Settings** hold the other options, each with
    an explanation. **Input** sets the keyboard keys and player 1's
-   controller buttons (experimental). **Update** installs the newest
-   release (see [Updating](#updating)).
+   controller buttons (experimental). **Save Editor** edits your save (see
+   [Save editor](#save-editor)). **Update** installs the newest release (see
+   [Updating](#updating)).
 
 Saves are written to the `userdata` folder next to the launcher. Every time the launcher
 opens it copies `userdata` to a `save-backup` folder, replacing the previous
 backup.
+
+### Save editor
+
+**Save Editor** on the main screen opens the save the recomp uses (or another
+`ups.dat` with **Choose File...**). It edits each girl's money and inventory,
+the collections and the play time. Nothing is written until you press
+**Save**, and **Backup Save...** copies your saves to a folder you choose
+first. **Information** explains every button. The file format is described
+in [docs/SAVE_FORMAT.md](docs/SAVE_FORMAT.md).
+
+Thanks to [mc711](https://github.com/mc711) for bringing up the save editor in
+[issue 20](https://github.com/hibikifukui22/Dead-or-Alive-Xtreme-2-Recompilation/issues/20), and to the
+[360haven forum](https://www.360haven.com/forums/showthread.php/12067-Dead-or-Alive-Xtreme-2-Save-Editor)
+for posting the original 2012 save editor this one is based on.
 
 ## Renderers
 
@@ -210,7 +225,7 @@ cmake --build out\game
 
 | Path | Contents |
 |---|---|
-| `src/` | Port code: `main.cpp`, the 60 FPS / timing hooks (`doax2_60fps.cpp`), the release launcher (`launcher_public.cpp`) and the developer launcher (`launcher.cpp`) |
+| `src/` | Port code: `main.cpp`, the 60 FPS / timing hooks (`doax2_60fps.cpp`), the release launcher (`launcher_public.cpp`, save editor in `launcher_save_editor.inc`) and the developer launcher (`launcher.cpp`) |
 | `resources/launcher/` | Launcher art (background, fan-made logo, icon) embedded into the launcher |
 | `resources/readme/` | The game logo shown at the top of this page |
 | `config/`, `doax2_manifest.toml` | ReXGlue code generation manifest (function boundaries, fibers) |

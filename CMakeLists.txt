@@ -84,7 +84,7 @@ if(WIN32)
     add_executable(doax2_public_launcher WIN32 src/launcher_public.cpp "${CMAKE_BINARY_DIR}/launcher_public.rc")
     # SDL3 (static, as in the runtime) reads every controller type for the
     # controller tab of the Input page.
-    target_link_libraries(doax2_public_launcher PRIVATE gdiplus shlwapi winhttp bcrypt SDL3::SDL3-static)
+    target_link_libraries(doax2_public_launcher PRIVATE gdiplus shlwapi winhttp bcrypt ole32 SDL3::SDL3-static)
     set_target_properties(doax2_public_launcher PROPERTIES
         OUTPUT_NAME "DOAX2 Recomp Launcher"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/public")

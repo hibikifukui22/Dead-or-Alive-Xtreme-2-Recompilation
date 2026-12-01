@@ -14,6 +14,9 @@ Dead or Alive Xtreme 2 for the Xbox 360 (retail disc, title ID 544307D2).
      renderer, anti-aliasing, shadows, texture filtering and Guest V-Sync
      (needed for 60 FPS).
    - INPUT (experimental): keyboard keys and player 1's controller buttons.
+   - SAVE EDITOR: money, inventories, collections and play time. Nothing
+     is written until you press SAVE; BACKUP SAVE... copies your saves to
+     a folder you choose and INFORMATION explains every button.
    - UPDATE: checks GitHub for a newer version and installs it (keeps your
      saves, settings and game files). The launcher also checks when it opens
      and shows "Update available" on the main screen only if there is one

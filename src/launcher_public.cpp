@@ -14,6 +14,7 @@
 #include <windows.h>
 #include <objidl.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <shlwapi.h>
 #include <winhttp.h>
 #include <bcrypt.h>
@@ -48,7 +49,7 @@ namespace {
 
 using namespace Gdiplus;
 
-constexpr const wchar_t* kVersion = L"v1.2.3";
+constexpr const wchar_t* kVersion = L"v1.2.4";
 constexpr const wchar_t* kGameFolder = L"extracted game files here";
 constexpr float kDesignW = 1600.0f;  // design space (window opens at this client size)
 constexpr float kDesignH = 900.0f;
@@ -141,7 +142,8 @@ struct Settings {
   }();
 };
 
-enum class Page { kMain, kSettings, kGraphics, kInput, kUpdate, kPhotos };
+enum class Page { kMain, kSettings, kGraphics, kInput, kUpdate, kPhotos, kSaveEditor };
+void OpenSaveEditor();  // launcher_save_editor.inc
 
 // Clickable areas, rebuilt on every paint; 'right' runs on a right click.
 struct HitArea {
@@ -1562,7 +1564,7 @@ void StepOption(T& value, const std::vector<T>& options, int direction) {
 void PaintMain(Graphics& g) {
   DrawLogo(g, 560);
   DrawText(g, kVersion, RectF(1380, 14, 204, 38), 21, true, kWhite, StringAlignmentFar);
-  DrawStatus(g, 630);
+  DrawStatus(g, 620);
   // Left of PLAY: frame rate.
   DrawText(g, L"FRAME RATE", RectF(60, 728, 470, 34), 24, true, kWhite);
   const auto option = [](bool selected) { return selected ? ButtonStyle::kSelected : ButtonStyle::kUnselected; };
@@ -1575,10 +1577,11 @@ void PaintMain(Graphics& g) {
   // Bottom middle: PLAY.
   DrawButton(g, RectF(566, 728, 468, 140), L"PLAY", 66, [] { Launch(nullptr); }, ButtonStyle::kAccent);
   // Right of PLAY: settings pages.
-  DrawButton(g, RectF(1070, 692, 470, 34), L"SETTINGS", 22, [] { g_page = Page::kSettings; });
-  DrawButton(g, RectF(1070, 732, 470, 34), L"PHOTO SETTINGS", 22, [] { g_page = Page::kPhotos; });
-  DrawButton(g, RectF(1070, 772, 470, 34), L"GRAPHICS SETTINGS", 22, [] { g_page = Page::kGraphics; });
-  DrawButton(g, RectF(1070, 812, 470, 34), L"INPUT", 22, [] { g_page = Page::kInput; });
+  DrawButton(g, RectF(1070, 686, 470, 31), L"SETTINGS", 20, [] { g_page = Page::kSettings; });
+  DrawButton(g, RectF(1070, 720, 470, 31), L"PHOTO SETTINGS", 20, [] { g_page = Page::kPhotos; });
+  DrawButton(g, RectF(1070, 754, 470, 31), L"GRAPHICS SETTINGS", 20, [] { g_page = Page::kGraphics; });
+  DrawButton(g, RectF(1070, 788, 470, 31), L"INPUT", 20, [] { g_page = Page::kInput; });
+  DrawButton(g, RectF(1070, 822, 470, 31), L"SAVE EDITOR", 20, OpenSaveEditor);
   // Opens the Update page; checks again unless a newer release is already known
   // (found by the startup check) or an update is running or installed.
   const auto open_update = [] {
@@ -1586,7 +1589,7 @@ void PaintMain(Graphics& g) {
     const UpdateProgress u = UpdateSnapshot();
     if (!u.busy && !u.installed && !u.available) StartUpdateThread(CheckForUpdate);
   };
-  DrawButton(g, RectF(1070, 852, 470, 34), L"UPDATE", 22, open_update);
+  DrawButton(g, RectF(1070, 856, 470, 31), L"UPDATE", 20, open_update);
   // Top right, under the version: shown only when a newer release was found.
   const UpdateProgress u = UpdateSnapshot();
   if (u.available && !u.installed && !u.latest.empty()) {
@@ -2076,6 +2079,8 @@ void PaintGraphics(Graphics& g) {
 
 // The design space (1600 x 900) is scaled uniformly to fit the window and
 // centred; the background covers the whole window (cropped, not stretched).
+#include "launcher_save_editor.inc"
+
 struct Layout {
   float scale = 1;
   float x = 0;
@@ -2135,6 +2140,7 @@ void Paint(HWND window) {
     g.TranslateTransform(g_layout.x, g_layout.y);
     g.ScaleTransform(g_layout.scale, g_layout.scale);
     g_hits.clear();
+    g_number_hit = -1;
     switch (g_page) {
       case Page::kMain: PaintMain(g); break;
       case Page::kSettings: PaintSettings(g); break;
@@ -2142,6 +2148,7 @@ void Paint(HWND window) {
       case Page::kInput: PaintInput(g); break;
       case Page::kUpdate: PaintUpdate(g); break;
       case Page::kPhotos: PaintPhotos(g); break;
+      case Page::kSaveEditor: PaintSaveEditor(g); break;
     }
     DrawInfoPopupOverlay(g);
   }
@@ -2198,6 +2205,13 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
     case WM_MOUSELEAVE:
       if (g_hover != -1) { g_hover = -1; InvalidateRect(window, nullptr, FALSE); }
       return 0;
+    case WM_MOUSEWHEEL:
+      if (g_page == Page::kSaveEditor && g_save.guide) {
+        ScrollSaveGuide(-float(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA * kGuideWheelStep);
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+      }
+      break;
     case WM_SETCURSOR:
       if (LOWORD(lparam) == HTCLIENT) {
         SetCursor(LoadCursorW(nullptr, g_hover >= 0 ? IDC_HAND : IDC_ARROW));
@@ -2210,6 +2224,13 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
       const bool was_capturing = g_capture_action >= 0;
       EndCapture();
       const int hit = HitTest(lparam);
+      // Save editor number box: clicking it again keeps typing; any other click
+      // takes the typed number first.
+      if (g_number.key >= 0) {
+        if (hit >= 0 && hit == g_number_hit) return 0;
+        CommitNumberEdit();
+        InvalidateRect(window, nullptr, FALSE);
+      }
       if (hit >= 0 && hit < int(g_hits.size())) {
         const Page before = g_page;
         auto action = message == WM_LBUTTONUP ? g_hits[size_t(hit)].action : g_hits[size_t(hit)].right;
@@ -2249,8 +2270,28 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
         InvalidateRect(window, nullptr, FALSE);
         return 0;
       }
+      if (g_number.key >= 0) {
+        // Typing a number in the save editor: Enter takes it, Esc cancels.
+        if (wparam == VK_RETURN || wparam == VK_TAB) CommitNumberEdit();
+        else if (wparam == VK_ESCAPE) g_number = NumberEdit{};
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+      }
       if (wparam == VK_ESCAPE && g_info) {
         g_info.reset();
+        InvalidateRect(window, nullptr, FALSE);
+      } else if (g_page == Page::kSaveEditor && g_save.guide &&
+                 (wparam == VK_UP || wparam == VK_DOWN || wparam == VK_PRIOR || wparam == VK_NEXT ||
+                  wparam == VK_HOME || wparam == VK_END)) {
+        const float step = wparam == VK_UP ? -kGuideWheelStep : wparam == VK_DOWN ? kGuideWheelStep
+                           : wparam == VK_PRIOR ? -kGuidePageStep : wparam == VK_NEXT ? kGuidePageStep
+                           : wparam == VK_HOME ? -1e6f : 1e6f;
+        ScrollSaveGuide(step);
+        InvalidateRect(window, nullptr, FALSE);
+      } else if (wparam == VK_ESCAPE && g_page == Page::kSaveEditor) {
+        if (g_save.guide) g_save.guide = false;
+        else if (g_save.picker) g_save.picker = false;
+        else LeaveSaveEditor();
         InvalidateRect(window, nullptr, FALSE);
       } else if (wparam == VK_ESCAPE && g_page != Page::kMain && !(g_page == Page::kUpdate && UpdateSnapshot().busy)) {
         g_page = Page::kMain;
@@ -2260,6 +2301,21 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
         InvalidateRect(window, nullptr, FALSE);
       }
       return 0;
+    case WM_CHAR:
+      if (g_number.key >= 0) {
+        if (wparam >= L'0' && wparam <= L'9') {
+          if (g_number.fresh || g_number.text == L"0") g_number.text.clear();
+          g_number.fresh = false;
+          if (g_number.text.size() < 10) g_number.text += wchar_t(wparam);
+        } else if (wparam == VK_BACK) {
+          if (g_number.fresh) g_number.text.clear();
+          else if (!g_number.text.empty()) g_number.text.pop_back();
+          g_number.fresh = false;
+        }
+        InvalidateRect(window, nullptr, FALSE);
+        return 0;
+      }
+      break;
     case WM_TIMER:
       if (wparam == kPadTimer && g_capture_action >= 0 && g_capture_pad) {
         // Take the first input pressed after the wait began; inputs already
@@ -2301,6 +2357,8 @@ LRESULT CALLBACK WindowProcedure(HWND window, UINT message, WPARAM wparam, LPARA
                     MB_OK | MB_ICONINFORMATION);
         return 0;
       }
+      CommitNumberEdit();
+      if (!ConfirmDiscardSaveChanges(L"closing the launcher")) return 0;
       break;
     case kGameExited:
       // Only the running message; an error shown since stays.
