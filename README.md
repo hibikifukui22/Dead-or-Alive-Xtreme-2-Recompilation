@@ -2,6 +2,10 @@
   <img src="resources/readme/doax2-logo.png" alt="Dead or Alive Xtreme 2" width="560">
 </p>
 
+<p align="center">
+  <a href="https://discord.gg/JsYabacz9c"><img src="https://img.shields.io/badge/Discord-Join%20the%20server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord server"></a>
+</p>
+
 # DOAX2 Recomp
 
 We need testers! Please try DX12 or Vulkan, and simply upload your run logs as an issue to contribute to the project.
@@ -29,7 +33,7 @@ runs natively, at 30 FPS or at a native 60 FPS with the original game speed.
 > Not affiliated with or endorsed by Koei Tecmo, Team NINJA or Microsoft.
 > All trademarks belong to their respective owners.
 
-Current version: **1.2.3** (see [CHANGELOG.md](CHANGELOG.md)).
+Current version: **1.2.4** (see [CHANGELOG.md](CHANGELOG.md)).
 
 ## Supported game version
 
